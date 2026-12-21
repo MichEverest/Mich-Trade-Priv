@@ -59,7 +59,7 @@ button{cursor:pointer}
 .dot.demo{background:var(--au);box-shadow:0 0 0 4px rgba(233,196,106,.2)}
 .circ{width:42px;height:42px;border-radius:50%;border:1px solid rgba(233,196,106,.22);background:rgba(12,11,10,.55);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);display:grid;place-items:center}
 .body{position:relative;margin-top:-26px;background:var(--bg);border-radius:30px 30px 0 0;padding:0 20px;border-top:1px solid rgba(233,196,106,.22)}
-.av{width:92px;height:92px;border-radius:50%;margin-top:-46px;padding:3px;background:conic-gradient(from 200deg,var(--au2),var(--au3),var(--au),var(--au2));box-shadow:0 0 0 4px var(--bg),0 8px 26px -6px rgba(233,196,106,.5)}
+.av{position:relative;width:92px;height:92px;border-radius:50%;margin-top:-46px;padding:3px;background:conic-gradient(from 200deg,var(--au2),var(--au3),var(--au),var(--au2));box-shadow:0 0 0 4px var(--bg),0 8px 26px -6px rgba(233,196,106,.5)}
 .av span{display:grid;place-items:center;width:100%;height:100%;border-radius:50%;background:radial-gradient(circle at 30% 25%,#2a2418,#0c0b09);color:var(--au2);font-weight:800;font-size:40px}
 .name{display:inline-block;font-size:32px;font-weight:800;letter-spacing:-.02em;margin:10px 0 2px;background:linear-gradient(90deg,var(--tx),var(--au2));-webkit-background-clip:text;background-clip:text;color:transparent;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bio{color:var(--mut);margin:0 0 12px}
@@ -184,6 +184,7 @@ button{cursor:pointer}
 .sheet h3{margin:0 0 4px;font-size:20px}
 .rng{width:100%;accent-color:var(--au)}
 .hid{position:absolute;width:0;height:0;opacity:0}
+.av img{position:absolute;left:3px;top:3px;width:calc(100% - 6px);height:calc(100% - 6px);border-radius:50%;object-fit:cover;background:#0c0b09}
 </style>
 
 <div class="app" id="app">
@@ -199,7 +200,7 @@ button{cursor:pointer}
   </div>
 
   <div class="body">
-    <div class="av"><span id="av">M</span></div>
+    <div class="av"><span id="av">M</span><img id="avImg" alt="" referrerpolicy="no-referrer" decoding="async" hidden></div>
     <div class="name" id="name" role="button" tabindex="0">Mich Trade</div>
     <p class="bio" id="bio"></p>
     <div class="counts"><span><b class="num" id="nOps">0</b>Operaciones</span><span><b class="num" id="nCoins">0</b>Posiciones</span></div>
@@ -322,6 +323,13 @@ button{cursor:pointer}
       <button class="b" id="pOrig" type="button">Usar la original</button>
       <button class="b" id="pNone" type="button">Sin imagen</button>
     </div>
+    <label class="lbl" for="pAvatar">Foto de perfil (link de una imagen)</label>
+    <div class="inp"><input id="pAvatar" placeholder="https://…" autocomplete="off" spellcheck="false"></div>
+    <div class="two">
+      <label class="b">Subir foto<input class="hid" id="pAvFile" type="file" accept="image/*"></label>
+      <button class="b" id="pAvOrig" type="button">Usar la original</button>
+      <button class="b" id="pAvNone" type="button">Sin foto</button>
+    </div>
     <label class="lbl" for="pScale">Tamaño de la página: <b id="pScaleV">90%</b></label>
     <input class="rng" id="pScale" type="range" min="80" max="110" step="5" value="90">
     <button class="go buy" id="pSave" type="button" style="margin-top:20px">Guardar</button>
@@ -332,6 +340,7 @@ button{cursor:pointer}
 (function(){
   var START=10000, FEE=0.001, FFEE=0.0005, MMR=0.005, MAXLEV=40, KEY='papertrade.v1', PKEY='michtrade.profile.v1', LOC='es-CO';
   var DEF_BANNER='https://assetsio.gnwcdn.com/Genshin-Impact-Anastasya-Splash-Art.jpg?width=690&quality=85&format=jpg&dpr=1.5&auto=webp';
+  var DEF_AVATAR='https://i.pinimg.com/474x/2b/a0/c6/2ba0c6e770915e49a4c8b0f70f7fc295.jpg';
   var RM=false;try{RM=window.matchMedia('(prefers-reduced-motion:reduce)').matches}catch(e){}
   var COINS=[
     ['BTC','Bitcoin','bitcoin',68000,'₿','#f7931a'],['ETH','Ethereum','ethereum',2000,'Ξ','#627eea'],
@@ -342,7 +351,7 @@ button{cursor:pointer}
   var HOSTS=['https://api.binance.com','https://data-api.binance.vision'];
   var price={}, chg={}, hist={}, mode='connecting', sel='BTC', side='buy', tab='mercado', tf='1D';
   var xmode='spot', fDir='long', fLev=10, curF=null;
-  var timer=null, host=null, src='', pullFn=null, raf=0, sheetOpen=false, mRows={}, oRows={}, resetArm=false, toastT=0, prog=1, userBanner=false, pendingBanner=null;
+  var timer=null, host=null, src='', pullFn=null, raf=0, sheetOpen=false, mRows={}, oRows={}, resetArm=false, toastT=0, prog=1, userBanner=false, pendingBanner=null, pendingAv=null, userAvatar=false;
   var S=load(), P=loadP();
 
   function $(i){return document.getElementById(i)}
@@ -352,7 +361,7 @@ button{cursor:pointer}
   }
   function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
   function loadP(){
-    var d={name:'Mich Trade',bio:'Practica con dinero ficticio y precios reales',banner:DEF_BANNER,scale:90};
+    var d={name:'Mich Trade',bio:'Practica con dinero ficticio y precios reales',banner:DEF_BANNER,avatar:DEF_AVATAR,scale:90};
     try{var p=JSON.parse(localStorage.getItem(PKEY));if(p&&typeof p==='object')return Object.assign(d,p)}catch(e){}
     return d;
   }
@@ -384,12 +393,19 @@ button{cursor:pointer}
     im.onerror=function(){im.hidden=true;if(userBanner)toast('No pude cargar esa imagen. Prueba subiéndola desde tu equipo.');userBanner=false};
     im.src=url;
   }
+  function setAvatar(url){
+    var im=$('avImg');
+    if(!url){im.hidden=true;im.removeAttribute('src');return}
+    im.onload=function(){im.hidden=false};
+    im.onerror=function(){im.hidden=true;if(userAvatar)toast('No pude cargar esa foto. Prueba subiéndola desde tu equipo.');userAvatar=false};
+    im.src=url;
+  }
   function applyP(){
     $('name').textContent=P.name;$('bio').textContent=P.bio;
     $('av').textContent=(P.name||'M').trim().charAt(0).toUpperCase()||'M';
     document.title=P.name+' — practica trading sin arriesgar plata';
     $('app').style.zoom=P.scale/100;
-    setBanner(P.banner);
+    setBanner(P.banner);setAvatar(P.avatar);
     setTimeout(placeAll,60);
   }
 
@@ -609,7 +625,7 @@ button{cursor:pointer}
   }
   function renderOpen(){
     var p=$('pAbiertas'),sk=Object.keys(S.pos);
-    if(!sk.length&&!S.fut.length){p.innerHTML='<div class="empty">Aún no tienes posiciones.<br>Ve a Mercado y elige una moneda, o abre un Largo o Corto abajo.</div>';oRows={};return}
+    if(!sk.length&&!S.fut.length){p.innerHTML='<div class="empty">Aún no tienes posiciones.<br>Ve a Mercado, elige una moneda y compra en Spot o abre un Largo o Corto en Futuros.</div>';oRows={};return}
     var emp=p.querySelector('.empty');if(emp){emp.remove();oRows={}}
     var want={};
     S.fut.forEach(function(f){want['f:'+f.id]=1});
@@ -799,6 +815,8 @@ button{cursor:pointer}
     $('pName').value=P.name;$('pBio').value=P.bio;
     $('pBanner').value=P.banner&&P.banner.indexOf('data:')===0?'Imagen subida desde tu equipo':(P.banner||'');
     pendingBanner=P.banner&&P.banner.indexOf('data:')===0?P.banner:null;
+    $('pAvatar').value=P.avatar&&P.avatar.indexOf('data:')===0?'Foto subida desde tu equipo':(P.avatar||'');
+    pendingAv=P.avatar&&P.avatar.indexOf('data:')===0?P.avatar:null;
     $('pScale').value=P.scale;$('pScaleV').textContent=P.scale+'%';
     showOv('ovlP');
   }
@@ -809,20 +827,26 @@ button{cursor:pointer}
     else if(!url)banner='';
     else if(/^https?:\/\//i.test(url))banner=url;
     else return toast('El link debe empezar con https://');
+    var aurl=$('pAvatar').value.trim(),avatar;
+    if(pendingAv)avatar=pendingAv;
+    else if(!aurl)avatar='';
+    else if(/^https?:\/\//i.test(aurl))avatar=aurl;
+    else return toast('El link de la foto debe empezar con https://');
     var old=Object.assign({},P);
     P.name=$('pName').value.trim()||'Mich Trade';
     P.bio=$('pBio').value.trim();
     P.scale=parseInt($('pScale').value,10)||90;
     userBanner=banner!==old.banner;P.banner=banner;
+    userAvatar=avatar!==old.avatar;P.avatar=avatar;
     if(!saveP()){P=old;return toast('La imagen es muy pesada para guardarla. Prueba con otra más ligera.')}
     applyP();hideOv('ovlP');toast('Perfil actualizado');
   }
-  function fileToBanner(f,cb){
+  function fileToBanner(f,cb,max){
     var r=new FileReader();
     r.onload=function(){
       var im=new Image();
       im.onload=function(){
-        var s=Math.min(1,1000/im.width),c=document.createElement('canvas');
+        var s=Math.min(1,(max||1000)/im.width),c=document.createElement('canvas');
         c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);
         c.getContext('2d').drawImage(im,0,0,c.width,c.height);
         cb(c.toDataURL('image/jpeg',.82));
@@ -1003,6 +1027,14 @@ button{cursor:pointer}
   $('pFile').addEventListener('change',function(){
     var f=this.files&&this.files[0];if(!f)return;
     fileToBanner(f,function(d){pendingBanner=d;$('pBanner').value='Imagen subida desde tu equipo';toast('Imagen lista. Toca Guardar')});
+    this.value='';
+  });
+  $('pAvatar').addEventListener('input',function(){pendingAv=null});
+  $('pAvOrig').addEventListener('click',function(){pendingAv=null;$('pAvatar').value=DEF_AVATAR});
+  $('pAvNone').addEventListener('click',function(){pendingAv=null;$('pAvatar').value=''});
+  $('pAvFile').addEventListener('change',function(){
+    var f=this.files&&this.files[0];if(!f)return;
+    fileToBanner(f,function(d){pendingAv=d;$('pAvatar').value='Foto subida desde tu equipo';toast('Foto lista. Toca Guardar')},400);
     this.value='';
   });
   window.addEventListener('resize',function(){placeAll();schedChart()});
