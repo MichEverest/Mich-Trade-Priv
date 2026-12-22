@@ -282,6 +282,11 @@ button{cursor:pointer}
 .bsum b.up{color:#5eeaa6}.bsum b.dn{color:#ff6b78}
 .hsub{color:var(--mut);font-size:12.5px;margin:14px 0 2px}
 
+.rinfo{display:flex;justify-content:space-between;gap:10px;margin-top:14px;color:var(--mut);font-size:13px}
+.rinfo b{color:var(--tx)}
+.bbtn small{display:block;font-size:12.5px;font-weight:700;opacity:.8;margin-top:-2px}
+.bbtn{line-height:1.1}.bbtn:disabled{opacity:.45}
+
 </style>
 </head>
 <body>
@@ -359,16 +364,17 @@ button{cursor:pointer}
 <section id="vApuestas" hidden>
   <div class="vhead"><div><h1>Apuestas</h1><small>Sube o baja, en cualquier moneda</small></div></div>
   <div class="vbody">
-    <p class="tip">Elige una moneda, la duración y si crees que el precio estará más <b>arriba</b> o más <b>abajo</b> cuando termine el tiempo.</p>
+    <p class="tip">Cada ronda tiene un <b>precio a superar</b>. Compras acciones de <b>Sube</b> o de <b>Baja</b>: si aciertas cuando cierra la ronda, cada acción paga $1; si fallas, $0. El precio de cada lado cambia con el mercado.</p>
     <button class="coinpick" id="betPick" type="button"></button>
     <div class="chartbar"><div class="tfc" id="bcTf"></div><button class="typebtn" id="bcType" type="button">Velas</button></div>
     <div class="cwrap"><canvas id="bcCv" aria-label="Gráfica interactiva de la moneda"></canvas></div>
     <p class="cnote" id="bcNote"></p>
-    <label class="lbl">Duración de la apuesta</label>
+    <label class="lbl">Duración de la ronda</label>
     <div class="mseg" id="betDur"></div>
     <label class="lbl">Cuánto quieres apostar</label>
     <div class="quick" id="betQuick"></div>
     <div class="inp"><span>$</span><input id="betAmt" type="number" min="0" step="any" inputmode="decimal" placeholder="u otra cantidad en dólares"></div>
+    <div class="rinfo" id="betRound"></div>
     <div class="result" id="betRes"></div>
     <div class="betbtns"><button class="bbtn up" id="betUp" type="button">▲ Sube</button><button class="bbtn dn" id="betDn" type="button">▼ Baja</button></div>
     <div class="msg" id="betMsg" role="status"></div>
@@ -1737,7 +1743,47 @@ function closeSheet(){sheetOpen=false;hideOv('ovl')}
   });
 
 /* ===== 14 · Apuestas de 1, 5 o 15 minutos en cualquier moneda ===== */
-var BETX=1.9, MAXBETS=5, betSym='BTC', betDur=300000, betBusy={};
+var BETX=1.9, FEEB=.01, MAXBETS=5, betSym='BTC', betDur=300000, betBusy={}, PH={}, refCache={}, refBusy={};
+function erf(x){var t=1/(1+.3275911*Math.abs(x)),y=1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t*Math.exp(-x*x);return x>=0?y:-y}
+function ncdf(z){return .5*(1+erf(z/Math.SQRT2))}
+function sigmaOf(sym){
+  var c=coin(sym),cat=c?c[6]:'L',def=cat==='P'?.0001:cat==='M'?.00028:.00018,h=PH[sym];
+  if(h&&h.length>=60){
+    var r=[];for(var i=1;i<h.length;i++){if(h[i-1]>0&&h[i]>0)r.push(Math.log(h[i]/h[i-1]))}
+    if(r.length>=40){var m=0;r.forEach(function(x){m+=x});m/=r.length;var v=0;r.forEach(function(x){v+=(x-m)*(x-m)});var sd=Math.sqrt(v/r.length);return Math.min(def*3,Math.max(def*.5,sd))}
+  }
+  return def;
+}
+function sampleBetPrice(){
+  var seen={};seen[betSym]=1;S.bets.forEach(function(b){seen[b.sym]=1});
+  Object.keys(seen).forEach(function(k){var p=price[k];if(!p)return;var h=PH[k]||(PH[k]=[]);h.push(p);if(h.length>400)h.shift()});
+}
+function roundOf(dur){var n=Date.now(),st=Math.floor(n/dur)*dur;return {start:st,end:st+dur,left:st+dur-n}}
+function refPrice(sym,start){
+  var key=sym+'|'+start;
+  if(refCache[key]>0)return refCache[key];
+  if(mode==='live'&&src==='Binance'&&host){
+    if(!refBusy[key]){
+      refBusy[key]=1;
+      getJSON(host+'/api/v3/klines?symbol='+sym+'USDT&interval=1m&startTime='+start+'&limit=1').then(function(r){var v=r&&r[0]&&parseFloat(r[0][1]);refCache[key]=v>0?v:(price[sym]||0)}).catch(function(){refCache[key]=price[sym]||0}).then(function(){if(view==='apuestas')renderBet()});
+    }
+    return 0;
+  }
+  var p=price[sym];if(!p)return 0;
+  refCache[key]=p;return p;
+}
+function oddsFor(sym,ref,end){
+  var cur=price[sym];if(!(cur>0&&ref>0))return null;
+  var left=Math.max(3,(end-Date.now())/1000),z=Math.log(cur/ref)/(sigmaOf(sym)*Math.sqrt(left)),pu=Math.min(.97,Math.max(.03,ncdf(z)));
+  var up=Math.min(.99,pu+.01),dn=Math.min(.99,1-pu+.01);
+  return {up:Math.round(up*100)/100,dn:Math.round(dn*100)/100,cur:cur};
+}
+function betInfo(){
+  var r=roundOf(betDur),ref=refPrice(betSym,r.start);
+  if(!ref)return {r:r,ref:0};
+  var o=oddsFor(betSym,ref,r.end);return {r:r,ref:ref,o:o};
+}
+function cents(x){return Math.round(x*100)+'¢'}
 var DURS=[[60000,'1 min'],[300000,'5 min'],[900000,'15 min']];
 function durName(ms){return nf(ms/60000,0,0)+(ms===60000?' minuto':' minutos')}
 function renderBetDur(){
@@ -1760,7 +1806,18 @@ function mmss(ms){var s=Math.max(0,Math.ceil(ms/1000)),m=Math.floor(s/60);return
 function renderBet(){
   var p=price[betSym],v=parseFloat($('betAmt').value)||0,c=coin(betSym)||['','','',0,'?','#555'];
   $('betPick').innerHTML=badge(betSym)+'<span class="mid"><b>'+esc(betSym)+'</b><small>'+esc(c[1])+'</small></span><span class="rt"><b class="num">'+(p?px(p):'—')+'</b><small class="num '+cls(chg[betSym]||0)+'">'+(p?pct(chg[betSym]||0)+' en 24 h':'')+'</small></span><svg class="i"><use href="#i-chev"/></svg>';
-  $('betRes').innerHTML=v>0?'Si aciertas recibes <b>'+usd(v*BETX)+'</b> (ganas '+usd(v*(BETX-1))+')<small>Si fallas pierdes '+usd(v)+'. Si el precio queda exactamente igual, te devuelven tu apuesta. Tienes '+usd(S.cash)+' libres.</small>':'Elige cuánto apostar. Si aciertas ganas +'+Math.round((BETX-1)*100)+'%; si fallas pierdes lo apostado. Tienes '+usd(S.cash)+' libres.';
+  renderBetLive();
+}
+function setH(id,h){var e=$(id);if(e.__h!==h){e.innerHTML=h;e.__h=h}}
+function renderBetLive(){
+  var v=parseFloat($('betAmt').value)||0,bi=betInfo(),o=bi.o,room=bi.r.left>=15000;
+  setH('betRound',bi.ref?'<span>Cierra en <b class="num">'+mmss(bi.r.left)+'</b></span><span>Precio a superar <b class="num">'+px(bi.ref)+'</b></span>':'<span>Cargando la ronda…</span>');
+  setH('betUp','▲ Sube'+(o?' <small>'+cents(o.up)+'</small>':''));
+  setH('betDn','▼ Baja'+(o?' <small>'+cents(o.dn)+'</small>':''));
+  $('betUp').disabled=$('betDn').disabled=!o||!room;
+  var info=!bi.ref?'Cargando…':!room?'Esta ronda ya casi cierra. Espera la siguiente (empieza en '+mmss(bi.r.left)+').':'';
+  var line=function(sp){var sh=v*(1-FEEB)/sp;return usd(sh)+' <small style="display:inline">(+'+nf((sh/v-1)*100,0,0)+'%)</small>'};
+  setH('betRes',info?info:o?(v>0?'Si aciertas con <b>Sube</b> recibes <b>'+line(o.up)+'</b><br>Si aciertas con <b>Baja</b> recibes <b>'+line(o.dn)+'</b><small>Cada acción paga $1 si aciertas y $0 si fallas. Cuanto más cerca va de ganar, más cara sale y menos ganas. Comisión '+nf(FEEB*100,0,0)+'%. Tienes '+usd(S.cash)+' libres.</small>':'Elige cuánto apostar. El precio de cada lado (en centavos) es la probabilidad que le da el mercado ahora. Tienes '+usd(S.cash)+' libres.'):'Esperando el precio…');
   renderBetList();
 }
 function renderBetList(){
@@ -1769,23 +1826,24 @@ function renderBetList(){
   l.innerHTML=S.bets.map(function(b){
     var p=price[b.sym],d=p?(p-b.entry)/b.entry*100:0,win=p&&(b.dir==='up'?p>b.entry:p<b.entry),eq=p&&p===b.entry,left=b.exp-now,tot=Math.max(1,b.exp-b.t),done=Math.min(100,Math.max(0,(1-left/tot)*100));
     var st=!p?'—':eq?'Empate ahora':win?'Ganando ↑ '+pct(d):'Perdiendo ↓ '+pct(d);
-    return '<div class="row" style="cursor:default">'+badge(b.sym)+'<span class="mid"><b>'+esc(b.sym)+'<i class="tag '+(b.dir==='up'?'l':'s')+'">'+(b.dir==='up'?'Sube':'Baja')+'</i><i class="tag">'+nf(tot/60000,0,0)+' min</i></b><small>Entrada '+px(b.entry)+' · Apostaste '+usd(b.stake)+'</small><i class="pb"><i style="width:'+done.toFixed(1)+'%"></i></i></span><span class="rt"><b class="num">'+(left>0?mmss(left):'Resolviendo…')+'</b><small class="num '+(!p||eq?'':win?'up':'dn')+'">'+st+'</small></span></div>';
+    return '<div class="row" style="cursor:default">'+badge(b.sym)+'<span class="mid"><b>'+esc(b.sym)+'<i class="tag '+(b.dir==='up'?'l':'s')+'">'+(b.dir==='up'?'Sube':'Baja')+'</i><i class="tag">'+nf(tot/60000,0,0)+' min</i></b><small>A superar '+px(b.entry)+' · '+usd(b.stake)+(b.sp?' a '+cents(b.sp):'')+'</small><i class="pb"><i style="width:'+done.toFixed(1)+'%"></i></i></span><span class="rt"><b class="num">'+(left>0?mmss(left):'Resolviendo…')+'</b><small class="num '+(!p||eq?'':win?'up':'dn')+'">'+st+'</small></span></div>';
   }).join('');
 }
 function placeBet(dir){
-  var p=price[betSym],v=parseFloat($('betAmt').value)||0;
-  if(!p)return say('betMsg','Todavía no hay precio. Espera un momento.',false);
+  var v=parseFloat($('betAmt').value)||0,bi=betInfo();
+  if(!bi.ref||!bi.o)return say('betMsg','Todavía no hay precio. Espera un momento.',false);
+  if(bi.r.left<15000)return say('betMsg','Esta ronda ya casi cierra. Espera la siguiente.',false);
   if(!(v>=1))return say('betMsg','La apuesta mínima es $1.',false);
   if(v>S.cash+0.005)return say('betMsg','No te alcanza: solo tienes '+usd(S.cash)+' libres.',false);
   if(S.bets.length>=MAXBETS)return say('betMsg','Máximo '+MAXBETS+' apuestas a la vez.',false);
   if(v>S.cash)v=S.cash;
-  var now=Date.now(),gr=$(dir==='up'?'betUp':'betDn').getBoundingClientRect();
+  var now=Date.now(),gr=$(dir==='up'?'betUp':'betDn').getBoundingClientRect(),sp=dir==='up'?bi.o.up:bi.o.dn,shares=v*(1-FEEB)/sp;
   S.cash-=v;
-  S.bets.unshift({id:now.toString(36)+Math.random().toString(36).slice(2,5),sym:betSym,dir:dir,stake:v,entry:p,t:now,exp:now+betDur});
+  S.bets.unshift({id:now.toString(36)+Math.random().toString(36).slice(2,5),sym:betSym,dir:dir,stake:v,entry:bi.ref,p0:bi.o.cur,sp:sp,shares:shares,t:now,exp:bi.r.end});
   save();recordEq(true);
   $('betAmt').value='';
-  say('betMsg','Apuesta abierta. El resultado sale en '+durName(betDur)+'.',true);
-  toast('Apostaste '+usd(v)+' a que '+betSym+' '+(dir==='up'?'sube':'baja'));
+  say('betMsg','Apuesta abierta a '+cents(sp)+'. El resultado sale en '+mmss(bi.r.left)+'.',true);
+  toast('Compraste '+(dir==='up'?'Sube':'Baja')+' '+betSym+' a '+cents(sp)+' por '+usd(v));
   burst(gr.left+gr.width/2,gr.top+gr.height/2,dir==='up'?'#5eeaa6':'#ff6b78');
   renderEq();renderBet();
 }
@@ -1800,9 +1858,9 @@ function finishBet(b,x){
   var i=-1;for(var j=0;j<S.bets.length;j++){if(S.bets[j].id===b.id){i=j;break}}
   if(i<0)return;
   S.bets.splice(i,1);
-  var res=x===b.entry?'tie':((b.dir==='up'?x>b.entry:x<b.entry)?'win':'lose'),pay=res==='win'?b.stake*BETX:res==='tie'?b.stake:0;
+  var res=x===b.entry?'tie':((b.dir==='up'?x>b.entry:x<b.entry)?'win':'lose'),pay=res==='win'?(b.shares>0?b.shares:b.stake*BETX):res==='tie'?b.stake:0;
   S.cash+=pay;
-  S.his.unshift({t:Date.now(),side:'bet',sym:b.sym,dir:b.dir,stake:b.stake,entry:b.entry,price:x,total:pay,pnl:pay-b.stake,res:res,qty:0});
+  S.his.unshift({t:Date.now(),side:'bet',sym:b.sym,dir:b.dir,stake:b.stake,entry:b.entry,price:x,sp:b.sp,total:pay,pnl:pay-b.stake,res:res,qty:0});
   if(S.his.length>200)S.his.length=200;
   save();recordEq(true);
   toast(res==='win'?'¡Ganaste! '+b.sym+' '+(b.dir==='up'?'subió':'bajó')+': +'+usd(pay-b.stake):res==='tie'?'Empate en '+b.sym+': te devolvieron '+usd(b.stake):'Perdiste '+usd(b.stake)+' en '+b.sym);
@@ -1811,12 +1869,13 @@ function finishBet(b,x){
   renderAll();if(view==='apuestas')renderBet();
 }
 function betLoop(){
+  sampleBetPrice();
+  if(view==='apuestas')renderBetLive();
   if(!S.bets.length||mode==='connecting')return;
   var now=Date.now();
   S.bets.slice().forEach(function(b){
     if(now>=b.exp&&!betBusy[b.id]){betBusy[b.id]=1;priceAt(b).then(function(x){finishBet(b,x)})}
   });
-  if(view==='apuestas')renderBetList();
 }
 setInterval(betLoop,1000);
 
@@ -2114,7 +2173,7 @@ function makeReel(){
 }
 async function runReel(v,unlock,dur0){
   var z=outSize(),mime=R.forceMime||pickMime(),sc=mime.indexOf('mp4')>=0?1:.75,W=Math.round(z[0]*sc/2)*2,H=Math.round(z[1]*sc/2)*2,cv=document.createElement('canvas');cv.width=W;cv.height=H;
-  var g=cv.getContext('2d'),ac=null,rec=null,chunks=[],tStart=performance.now(),lastCt=0;
+  var g=cv.getContext('2d'),ac=null,rec=null,chunks=[],tStart=performance.now(),lastCt=0,visFn=null,pagehideFn=null;
   try{
     try{await Promise.race([unlock,new Promise(function(_,rj){setTimeout(function(){rj(new Error('tiempo'))},60000)})])}catch(e){if(e&&e.message==='tiempo')throw e}
     v.pause();
@@ -2136,9 +2195,35 @@ async function runReel(v,unlock,dur0){
     var stopped=new Promise(function(res){rec.onstop=res});
     rec.start(500);
     try{await v.play()}catch(e){v.muted=true;await v.play()}
-    var t0=performance.now(),lastT=-1,lastAt=t0;
+    var t0=performance.now(),lastT=-1,lastAt=t0,paused=false,pausedAt=0,pausedTot=0,tapFn=null;
+    function resumeRec(){
+      var now=performance.now();
+      if(ac&&ac.state==='suspended')try{ac.resume()}catch(e){}
+      var pr;try{pr=v.play()}catch(e){pr=Promise.reject(e)}
+      Promise.resolve(pr).then(function(){
+        try{if(rec&&rec.state==='paused')rec.resume()}catch(e){}
+        pausedTot+=performance.now()-pausedAt;lastAt=performance.now();paused=false;
+        if(tapFn){document.removeEventListener('pointerdown',tapFn,true);tapFn=null}
+      }).catch(function(){
+        reelProg(null,'En pausa. Toca la pantalla para continuar el video.');
+        if(!tapFn){tapFn=function(){resumeRec()};document.addEventListener('pointerdown',tapFn,{capture:true,once:true})}
+        else{document.addEventListener('pointerdown',tapFn,{capture:true,once:true})}
+      });
+    }
+    function goPause(){
+      if(paused)return;
+      paused=true;pausedAt=performance.now();
+      try{v.pause()}catch(e){}
+      try{if(rec&&rec.state==='recording')rec.pause()}catch(e){}
+      reelProg(null,'En pausa: vuelve a esta pantalla y el video sigue donde se quedó.');
+    }
+    function onVis(){if(document.hidden)goPause();else if(paused)resumeRec()}
+    visFn=onVis;
+    document.addEventListener('visibilitychange',onVis);window.addEventListener('pagehide',goPause);
+    pagehideFn=goPause;
     await new Promise(function(resolve,reject){
       function frame(now){
+        if(paused){requestAnimationFrame(frame);return}
         var ct=v.currentTime;
         g.fillStyle='#000';g.fillRect(0,0,W,H);
         place(g,v,W,H);
@@ -2146,10 +2231,10 @@ async function runReel(v,unlock,dur0){
         else drawPnl(g,W,H,{d:t.d,p:t.p,pos:t.pos,inv:t.inv,title:t.title,a:ease(ct/.5),n:ease(ct/1.3),avatar:av});
         lastCt=ct;
         var left=Math.max(0,dur-ct);
-        reelProg(Math.min(.97,ct/dur),'Grabando… listo en ~'+Math.ceil(left)+' s · no cambies de pestaña');
+        reelProg(Math.min(.97,ct/dur),'Grabando… listo en ~'+Math.ceil(left)+' s · si sales de la app se pausa solo');
         if(v.ended||ct>=dur-.05){resolve();return}
         if(ct!==lastT){lastT=ct;lastAt=now}else if(now-lastAt>12000){reject(new Error('trabado'));return}
-        if(now-t0>(dur*1000+45000)){resolve();return}
+        if(now-t0-pausedTot>(dur*1000+45000)){resolve();return}
         requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);
@@ -2172,6 +2257,7 @@ async function runReel(v,unlock,dur0){
     reelProg(0,reelErr(e));
     toast('No pude crear el video');
   }finally{
+    if(visFn)document.removeEventListener('visibilitychange',visFn);if(pagehideFn)window.removeEventListener('pagehide',pagehideFn);
     if(ac)try{ac.close()}catch(_){}
     try{v.pause();v.removeAttribute('src');v.load()}catch(_){}
     v.remove();
