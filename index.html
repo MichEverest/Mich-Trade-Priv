@@ -416,9 +416,10 @@ button{cursor:pointer}
     <div class="cchips" id="rCoins"></div>
 
     <h3 class="sec2" style="margin-top:26px">Video con tus ganancias</h3>
-    <p class="hint">Sube un video de hasta 20 segundos (si dura más, lo corto; aguanta archivos pesados). Elige el formato y cómo se acomoda. Mantiene su música y le pongo encima tus ganancias: logo, PNL, lo invertido y tu posición.</p>
+    <p class="hint">Sube un video de hasta 60 segundos (si dura más, lo corto; aguanta archivos pesados). Elige el formato y cómo se acomoda. Mantiene su música y le pongo encima tus ganancias: logo, PNL, lo invertido y tu posición.</p>
     <label class="fbtn gold">Elegir video<input class="hid" id="rVid" type="file" accept="video/*"></label>
     <p class="hint" id="rVidInfo" style="margin-top:10px"></p>
+    <button class="fbtn" id="rClear" type="button" hidden style="width:100%;margin-top:8px">Quitar video</button>
     <div id="rOpts" hidden>
       <canvas id="rPv" class="cardpv" aria-label="Vista previa del video"></canvas>
       <label class="lbl">Formato</label>
@@ -1879,9 +1880,9 @@ function betLoop(){
 }
 setInterval(betLoop,1000);
 
-/* ===== 15 · Reel: video con tus ganancias encima (máx. 20 s) e imagen descargable ===== */
+/* ===== 15 · Reel: video con tus ganancias encima (máx. 60 s) e imagen descargable ===== */
 var R={sel:'ALL',video:null,vInfo:null,busy:false,outUrl:'',outExt:'webm',outBlob:null};
-var MAXVID=20, LOGO=null;
+var MAXVID=60, LOGO=null;
 var FONT='-apple-system,"Segoe UI",Roboto,system-ui,sans-serif';
 loadImg(LOGO_SRC).then(function(im){LOGO=im;drawCardPreview()});
 
@@ -2051,7 +2052,18 @@ function onVideoPick(f){
   v.src=u;
   setReelUi();
 }
+function clearVideo(){
+  if(R.busy)return;
+  if(R.url){URL.revokeObjectURL(R.url);R.url=''}
+  if(R.outUrl){URL.revokeObjectURL(R.outUrl);R.outUrl=''}
+  var o=$('rOut');try{o.pause()}catch(e){}o.removeAttribute('src');try{o.load()}catch(e){}
+  R.video=null;R.vInfo=null;R.pv=null;R.pvOk=false;R.outBlob=null;
+  $('rOutW').hidden=true;$('rOpts').hidden=true;$('rVidInfo').textContent='';$('rVid').value='';
+  reelProg(0,'Tarda lo mismo que dura el video. Mantén esta pestaña abierta mientras se crea.');
+  setReelUi();
+}
 function setReelUi(){
+  $('rClear').hidden=!(R.video||R.outUrl);$('rClear').disabled=R.busy;
   $('rVid').disabled=R.busy;
   $('rMake').disabled=R.busy||!R.video||!R.vInfo;
   $('rMake').textContent=R.busy?'Creando…':'Crear video';
@@ -2195,6 +2207,9 @@ async function runReel(v,unlock,dur0){
     var stopped=new Promise(function(res){rec.onstop=res});
     rec.start(500);
     try{await v.play()}catch(e){v.muted=true;await v.play()}
+    var hasF='requestVideoFrameCallback' in v,lastF=performance.now(),nF=0;
+    function onF(){lastF=performance.now();nF++;try{v.requestVideoFrameCallback(onF)}catch(e){}}
+    if(hasF)try{v.requestVideoFrameCallback(onF)}catch(e){hasF=false}
     var t0=performance.now(),lastT=-1,lastAt=t0,paused=false,pausedAt=0,pausedTot=0,tapFn=null;
     function resumeRec(){
       var now=performance.now();
@@ -2202,7 +2217,7 @@ async function runReel(v,unlock,dur0){
       var pr;try{pr=v.play()}catch(e){pr=Promise.reject(e)}
       Promise.resolve(pr).then(function(){
         try{if(rec&&rec.state==='paused')rec.resume()}catch(e){}
-        pausedTot+=performance.now()-pausedAt;lastAt=performance.now();paused=false;
+        pausedTot+=performance.now()-pausedAt;lastAt=performance.now();lastF=lastAt;paused=false;
         if(tapFn){document.removeEventListener('pointerdown',tapFn,true);tapFn=null}
       }).catch(function(){
         reelProg(null,'En pausa. Toca la pantalla para continuar el video.');
@@ -2223,7 +2238,7 @@ async function runReel(v,unlock,dur0){
     pagehideFn=goPause;
     await new Promise(function(resolve,reject){
       function frame(now){
-        if(paused){requestAnimationFrame(frame);return}
+        if(paused){lastF=now;requestAnimationFrame(frame);return}
         var ct=v.currentTime;
         g.fillStyle='#000';g.fillRect(0,0,W,H);
         place(g,v,W,H);
@@ -2233,6 +2248,7 @@ async function runReel(v,unlock,dur0){
         var left=Math.max(0,dur-ct);
         reelProg(Math.min(.97,ct/dur),'Grabando… listo en ~'+Math.ceil(left)+' s · si sales de la app se pausa solo');
         if(v.ended||ct>=dur-.05){resolve();return}
+        if(hasF&&nF>5&&ct>1&&v.readyState>=3&&now-lastF>700){resolve();return}
         if(ct!==lastT){lastT=ct;lastAt=now}else if(now-lastAt>12000){reject(new Error('trabado'));return}
         if(now-t0-pausedTot>(dur*1000+45000)){resolve();return}
         requestAnimationFrame(frame);
@@ -2269,6 +2285,7 @@ function reelBind(){
   $('rCardDl').addEventListener('click',cardDownload);
   $('rVid').addEventListener('change',function(){onVideoPick(this.files&&this.files[0]);this.value=''});
   $('rMake').addEventListener('click',makeReel);
+  $('rClear').addEventListener('click',clearVideo);
   function seg(id,attr,key){$(id).addEventListener('click',function(e){var b=e.target.closest('button');if(!b||R.busy)return;Array.prototype.forEach.call(this.children,function(x){x.classList.toggle('on',x===b)});R[key]=b.getAttribute(attr);drawPv()})}
   $('rCoins').addEventListener('click',function(e){var b=e.target.closest('button');if(!b||R.busy)return;R.sel=b.getAttribute('data-c');buildCoinChips();drawCardPreview();drawPv()});
   seg('rFmt','data-f','fmt');seg('rFit','data-t','fit');
