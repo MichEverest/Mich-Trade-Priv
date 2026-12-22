@@ -1940,42 +1940,47 @@ function getAvatar(){
 
 /* Bloque de información encima del video (estilo tarjeta de PNL) */
 function drawPnl(g,W,H,o){
+  var M=o.mode||'all',base=M!=='only',vals=M!=='none';
   var land=W>=H,k=land?H/576:W/620,UW=W/k,UH=H/k,top=land?0:70,oy=o.oy||0,up=o.d>=0,col=up?'#2fe0a6':'#ff6b78';
   g.save();g.scale(k,k);g.globalAlpha=Math.max(0,Math.min(1,o.a));
-  if(!o.card){
+  if(base&&!o.card){
     var sh=g.createLinearGradient(0,0,UW*.75,0);sh.addColorStop(0,'rgba(0,0,0,.5)');sh.addColorStop(1,'rgba(0,0,0,0)');
     g.fillStyle=sh;g.fillRect(0,0,UW,UH);
     var bt=g.createLinearGradient(0,UH-200,0,UH);bt.addColorStop(0,'rgba(0,0,0,0)');bt.addColorStop(1,'rgba(0,0,0,.55)');
     g.fillStyle=bt;g.fillRect(0,UH-200,UW,200);
   }
   g.shadowColor='rgba(0,0,0,.6)';g.shadowBlur=8;
-  if(!o.card){
+  if(base&&!o.card){
     if(LOGO)g.drawImage(LOGO,22,16+top,64*LOGO.width/LOGO.height,64);
     txt(g,'MICH TRADE',UW-26,62+top,'300 34px '+FONT,'#ffffff','right');
   }
-  txt(g,o.title||'MIS GANANCIAS',30,152+top+oy,'600 36px '+FONT,'#ffffff','left',UW-60);
+  if(base)txt(g,o.title||'MIS GANANCIAS',30,152+top+oy,'600 36px '+FONT,'#ffffff','left',UW-60);
   g.shadowBlur=0;
   var by=174+top+oy;
-  g.fillStyle=col;g.fillRect(24,by,410,82);
-  var big=money(o.d*o.n),fs=54;g.font='800 '+fs+'px '+FONT;
-  while(g.measureText(big).width>370&&fs>24){fs-=2;g.font='800 '+fs+'px '+FONT}
-  txt(g,big,42,by+58,'800 '+fs+'px '+FONT,'#04130d','left');
+  if(base){g.fillStyle=col;g.fillRect(24,by,410,82)}
+  if(vals){
+    var big=money(o.d*o.n),fs=54;g.font='800 '+fs+'px '+FONT;
+    while(g.measureText(big).width>370&&fs>24){fs-=2;g.font='800 '+fs+'px '+FONT}
+    txt(g,big,42,by+58,'800 '+fs+'px '+FONT,'#04130d','left');
+  }
   g.shadowBlur=8;
   var ry=by+138,rows=[['PNL',(o.p>=0?'+':'−')+nf(Math.abs(o.p*o.n),2,2)+'%',col],['Invertido',usd(o.inv!=null?o.inv:START),'#ffffff'],['Posición',usd(o.pos),'#ffffff']];
   rows.forEach(function(r,i){
-    txt(g,r[0],36,ry+i*40,'600 26px '+FONT,'rgba(255,255,255,.95)');
-    txt(g,r[1],412,ry+i*40,'700 26px '+FONT,r[2],'right');
+    if(base)txt(g,r[0],36,ry+i*40,'600 26px '+FONT,'rgba(255,255,255,.95)');
+    if(i===0?vals:base)txt(g,r[1],412,ry+i*40,'700 26px '+FONT,r[2],'right');
   });
-  var bY=UH-(land?96:170);
-  g.shadowBlur=0;
-  rrect(g,24,bY,62,62,12);g.fillStyle='#14110c';g.fill();
-  g.save();rrect(g,24,bY,62,62,12);g.clip();
-  if(o.avatar)cover(g,o.avatar,24,bY,62,62);
-  else if(LOGO){var lw=50*LOGO.width/LOGO.height;g.drawImage(LOGO,55-lw/2,bY+6,lw,50)}
-  g.restore();
-  rrect(g,24,bY,62,62,12);g.lineWidth=3;g.strokeStyle='#e9c46a';g.stroke();
-  g.shadowColor='rgba(0,0,0,.6)';g.shadowBlur=8;
-  txt(g,handle(),104,bY+46,'700 42px '+FONT,'#ffffff','left',UW-130);
+  if(base){
+    var bY=UH-(land?96:170);
+    g.shadowBlur=0;
+    rrect(g,24,bY,62,62,12);g.fillStyle='#14110c';g.fill();
+    g.save();rrect(g,24,bY,62,62,12);g.clip();
+    if(o.avatar)cover(g,o.avatar,24,bY,62,62);
+    else if(LOGO){var lw=50*LOGO.width/LOGO.height;g.drawImage(LOGO,55-lw/2,bY+6,lw,50)}
+    g.restore();
+    rrect(g,24,bY,62,62,12);g.lineWidth=3;g.strokeStyle='#e9c46a';g.stroke();
+    g.shadowColor='rgba(0,0,0,.6)';g.shadowBlur=8;
+    txt(g,handle(),104,bY+46,'700 42px '+FONT,'#ffffff','left',UW-130);
+  }
   g.restore();
 }
 
@@ -2202,6 +2207,8 @@ async function runReel(v,unlock,dur0){
     }else v.muted=true;
     var ov=document.createElement('canvas');ov.width=W;ov.height=H;
     drawPnl(ov.getContext('2d'),W,H,{d:t.d,p:t.p,pos:t.pos,inv:t.inv,title:t.title,a:1,n:1,avatar:av});
+    var ob=document.createElement('canvas');ob.width=W;ob.height=H;
+    drawPnl(ob.getContext('2d'),W,H,{d:t.d,p:t.p,pos:t.pos,inv:t.inv,title:t.title,a:1,n:1,avatar:av,mode:'none'});
     rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:3000000}:undefined);
     rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
     var stopped=new Promise(function(res){rec.onstop=res});
@@ -2248,8 +2255,11 @@ async function runReel(v,unlock,dur0){
         var ct=v.currentTime;
         g.fillStyle='#000';g.fillRect(0,0,W,H);
         place(g,v,W,H);
-        if(ct<.5)g.globalAlpha=ease(ct/.5);
-        g.drawImage(ov,0,0);g.globalAlpha=1;
+        if(ct>=1.4)g.drawImage(ov,0,0);
+        else{
+          var fa=ease(ct/.5);g.globalAlpha=fa;g.drawImage(ob,0,0);g.globalAlpha=1;
+          drawPnl(g,W,H,{d:t.d,p:t.p,pos:t.pos,inv:t.inv,title:t.title,a:fa,n:ease(ct/1.3),mode:'only'});
+        }
         lastCt=ct;
         var left=Math.max(0,dur-ct);
         reelProg(Math.min(.97,ct/dur),'Grabando… listo en ~'+Math.ceil(left)+' s · si sales de la app se pausa solo');
